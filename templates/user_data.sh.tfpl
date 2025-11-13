@@ -1,0 +1,47 @@
+#!/bin/bash
+# Updated on 2025-11-02
+set -euxo pipefail
+
+# Log user data to file
+exec > >(tee /var/log/user-data.log | logger -t user-data -s 2>/dev/console) 2>&1
+
+# Install Docker + Git + unzip + curl
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y docker.io git unzip curl mysql-client
+
+# Install AWS CLI v2 manually
+cd /tmp
+curl -fSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip -q awscliv2.zip
+./aws/install
+
+# Clone app repo
+mkdir -p /opt/app
+cd /opt/app
+git clone "${APP_REPO_URL}" .
+
+# Initialize MySQL (optional but recommended if needed)
+mysql -h "${DB_HOST}" -u "${DB_USER}" -p"${DB_PASS}" <<EOF
+CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;
+GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'%';
+FLUSH PRIVILEGES;
+EOF
+
+# Log in to ECR
+aws ecr get-login-password --region eu-north-1 | docker login --username AWS --password-stdin 401399516495.dkr.ecr.eu-north-1.amazonaws.com
+
+# Pull image
+docker pull 401399516495.dkr.ecr.eu-north-1.amazonaws.com/hotel_app:latest
+
+# Stop old container (if exists)
+docker ps -aq --filter "name=hotel_app_container" | xargs -r docker rm -f
+
+# Run new container
+docker run -d --name hotel_app_container \
+  -p 80:80 \
+  -e DB_HOST="${DB_HOST}" \
+  -e DB_USER="${DB_USER}" \
+  -e DB_PASS="${DB_PASS}" \
+  -e DB_NAME="${DB_NAME}" \
+  401399516495.dkr.ecr.eu-north-1.amazonaws.com/hotel_app:latest
